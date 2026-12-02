@@ -83,7 +83,7 @@
 
 机器人必须是群管理员才可使用入群审批、成员禁言和接收 `GROUP_JOIN_REQUEST`。自动审批策略最多 20 个，每个策略最多关联 100 个群；策略、审批和禁言接口通常限 60 QPM，入群申请列表限 30 QPM。
 
-`GROUP_JOIN_REQUEST` 使用已有 `GROUP_AND_C2C_EVENT (1<<25)`，不新增 intent。Expand 的 `qqbot_group_join_request` EventHandler 消费 Adapter 发布的 `qqbot_adapter.group_join_request`，按 `join_request_id` 去重后调度受信回调；默认不自动审批。Adapter 必须提供稳定事件契约，且机器人仍需是群管理员。
+QQ 官方的 [`GROUP_JOIN_REQUEST` 事件说明](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_join_request.html) 指定 `GROUP_MEMBER_EVENT (1 << 24)`，且只有目标群的管理员机器人才能收到。订阅位配置在 Adapter 的 `[connection].intents`，不会因此获得平台授权。Expand 的 `qqbot_group_join_request` EventHandler 消费 Adapter 发布的 `qqbot_adapter.group_join_request`，按 `join_request_id` 去重后调度已注册的受信回调；不会自动审批，注册回调也不会修改订阅。
 
 官方已将 REST、Gateway discovery、fallback WSS 和 AccessToken 域名统一为 `api.bot.qq.com`。sandbox 与 production 使用同一网络主机，但仍代表不同的平台运行环境和权限范围。Expand 的 POST 请求委托 Adapter，非 POST 请求复用 Adapter 当前 `base_url`。
 
@@ -204,7 +204,7 @@ item 类型仅 `command/link`，名称最多 14 个展示字符（约 7 个汉�
 
 ## 互动回调（INTERACTION_CREATE）
 
-- intents：`1<<26`；与群聊/C2C 的 `1<<25` 组合为 `100663296`，必须在 Adapter 配置中手工设置
+- QQ 官方的 [`INTERACTION_CREATE` 事件说明](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/interaction_create.html) 指定 `INTERACTION (1 << 26)`；在 Adapter 的 `[connection].intents` 按需加入该位。与群聊/C2C 的 bit 25 组合为 `100663296`，其余组合见 [QQ Gateway Intents](usage-guide.md#qq-gateway-intents)。配置不等于 QQ 平台授权或实际投递。
 - Adapter 收到事件后发布 `qqbot_adapter.interaction_create`，不生成普通消息，也不 ACK
 - 事件字段：`id`、`type`、`scene`（c2c/group/guild）、`chat_type`（0 频道/1 群聊/2 单聊）、
   `user_openid`、`group_openid`、`group_member_openid`、`data.resolved.*`
@@ -221,7 +221,7 @@ item 类型仅 `command/link`，名称最多 14 个展示字符（约 7 个汉�
 - **每个 interaction_id 只能应答一次**，超时后失效；不应答客户端会一直 loading
 - Expand 在请求前以 TTL/容量有界表去重；网络 timeout 也不自动重试
 - ACK 使用互动事件的 `d.id`（不带 `INTERACTION_CREATE:` 前缀），业务被动回复的 `event_id` 则使用 Gateway 最外层的 `id`。缺少外层 ID 时照常处理 ACK，但不回复、不降级主动发送；不使用 `msg_id` 代替。
-- 按钮 `action.type=1` 与事件顶层 `type=11/12` 是两套不同枚举
+- `action.type=1` 是回调按钮；`action.type=2` 是指令按钮，发送后走普通消息链路，不需要互动订阅。按钮动作与互动事件体的 `d.type=11/12` 是两套不同枚举。
 - 该接口使用统一域名 `api.bot.qq.com`；若平台限制沙箱能力，应按接口返回的能力错误处理，不切换到旧域名
 
 错误码：630001 参数非法、630002~630006 appid / header 相关、630007 数据过大、

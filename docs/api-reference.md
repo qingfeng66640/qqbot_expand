@@ -451,7 +451,9 @@ async def upload_bytes(
 
 ## `GROUP_JOIN_REQUEST` 回调
 
-`qqbot_group_admin.register_join_request_callback(name, callback, replace=False)` 注册受信回调，Adapter 事件 `qqbot_adapter.group_join_request` 会按 `join_request_id` 去重后交给 TaskManager 调度。默认只通知，不会自动批准或拒绝；回调需显式调用群管理 Service，且仍受群管理员身份和本插件配置约束。
+平台投递 `GROUP_JOIN_REQUEST` 需要 Adapter 的 `[connection].intents` 包含 `GROUP_MEMBER_EVENT (1 << 24)`，且机器人是目标群管理员；配置不代表 QQ 平台授权。
+
+`qqbot_group_admin.register_join_request_callback(name, callback, replace=False)` 只在 Expand 内部注册受信回调，不增加订阅。Adapter 发布 `qqbot_adapter.group_join_request` 后，Expand 按 `join_request_id` 去重并通过 TaskManager 调度回调。不会自动批准或拒绝；如需审批，由回调显式调用受群管理员身份及本插件配置约束的群管理 Service。
 
 ---
 
@@ -602,9 +604,8 @@ async def get_status() -> dict[str, Any]
 
 ## Service: `qqbot_expand:service:qqbot_interaction`
 
-互动 callback 路由与唯一 ACK 出口。Adapter 只发布
-`qqbot_adapter.interaction_create`，本插件的 EventHandler 负责消费；部署时必须在 Adapter
-手工设置 `connection.intents = 100663296`。
+互动 callback 路由与唯一 ACK 出口。平台投递需要 Adapter 的 `[connection].intents` 包含
+`INTERACTION (1 << 26)`；`100663296` 是与默认消息订阅合用的[一个配置示例](usage-guide.md#qq-gateway-intents)。Adapter 收到后发布 `qqbot_adapter.interaction_create`，由本插件启用的 EventHandler 消费。注册业务路由不会改变订阅或平台权限。
 
 ### `register_callback`
 
@@ -693,9 +694,9 @@ async def ack(interaction_id: str, code: int = 0) -> dict[str, Any]
 def needs_ack(interaction_type: int) -> bool
 ```
 
-只对事件顶层 `type=11`（消息按钮）与 `type=12`（单聊快捷菜单）返回真；其他 Interaction
-仍可被 callback 观察，但不请求 ACK API。注意按钮结构的 `action.type=1` 是 callback 动作类型，
-与此处 Interaction type 不是同一枚举。
+只对互动事件体的 `d.type=11`（消息按钮）与 `d.type=12`（单聊快捷菜单）返回真；其他 Interaction
+仍可被 callback 观察，但不请求 ACK API。按钮的 `action.type=1`（回调）和 `action.type=2`（指令）
+属于按钮动作枚举，与互动事件类型无关。
 
 ### `describe_code`
 

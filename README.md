@@ -55,6 +55,31 @@
   `send_handler` 公共属性取用。
 - Python 依赖：`httpx>=0.24.0`
 
+## Intents 快速配置
+
+**只需要私聊和群里 @ 机器人的消息时，不必改 `intents`。** Adapter 默认订阅值是 `33554432`，安装 Expand 不要求修改它。
+
+未 @ 机器人的普通群消息是另一层能力：QQ 侧须开启“接收所有消息”，订阅仍须包含 bit 25；Adapter 侧还须启用群消息处理，并将 `require_mention` 设为 `false`。这个 Adapter 选项只过滤已投递事件，不会让 QQ 多投递消息。即使设置齐全，也不保证平台实际投递，仍受 QQ 授权与投递范围影响。
+
+如果还要接收入群申请或按钮回调，从**正在运行的 Neo-MoFox 实例的根目录**打开
+`config/plugins/qqbot_adapter/config.toml`。这是 Adapter 的配置文件，不是 Expand 的。找到已有的
+`[connection]`，只替换其中的 `intents` 一行，不要再建一个 `[connection]`。
+
+如果目前使用默认订阅，选下面一行粘贴；这些值均保留默认的私聊和群内 @ 消息订阅：
+
+| 想增加的功能 | 粘贴这一行 |
+| --- | --- |
+| 接收入群申请 | `intents = 50331648` |
+| 接收按钮回调 | `intents = 100663296` |
+| 两项都要 | `intents = 117440512` |
+
+如果已有其他自定义订阅位，**不要直接覆盖**，请按[高级 Intents 说明](docs/usage-guide.md#qq-gateway-intents)合并。
+
+- **入群申请**：机器人必须是目标群管理员。Expand 只把收到的事件分发给已注册的受信回调，不会自动审批。
+- **按钮回调**：只有 `action.type=1` 是回调按钮；`action.type=2` 是指令按钮，发出后走普通消息链路。
+
+按需取得 QQ 平台授权。修改订阅不等于获得授权，也不保证平台实际投递事件。
+
 ## 文档
 
 | 文档 | 内容 |
@@ -213,14 +238,8 @@ await raw.request("GET", "/users/@me")          # 调用任意 openapi
 
 ## 互动 callback 链路
 
-启用 callback 按钮前，必须手工配置 `qqbot_adapter`：
-
-```toml
-[connection]
-intents = 100663296 # (1 << 25) | (1 << 26)
-```
-
-Expand 不会跨插件读取或修改该配置。完整链路为：
+先按 [Intents 快速配置](#intents-快速配置)启用所需订阅。Expand 不会跨插件读取或修改该配置，
+注册业务回调也不会增加订阅。QQ 投递后，处理链路为：
 
 ```text
 QQ Gateway INTERACTION_CREATE
@@ -231,8 +250,8 @@ QQ Gateway INTERACTION_CREATE
   → 可选使用 event_id 回复 user/group
 ```
 
-Adapter 不 ACK，Expand 是唯一 ACK 所有者。只有事件顶层 `type=11/12` ACK；按钮结构中的
-`action.type=1` 只是“callback 按钮”枚举，两者不是同一个概念。同一 interaction ID 在
+Adapter 不 ACK，Expand 是唯一 ACK 所有者。只有互动事件体 `d.type=11/12` 需要 ACK。按钮的
+`action.type=1` 是回调，`action.type=2` 是走普通消息链路的指令，两者与事件类型是不同枚举。同一 interaction ID 在
 Gateway 重复投递、外部 Service 调用和网络超时场景下都不会重复 PUT；超时不代表 QQ 未收到，
 因此不会自动重试。活跃记录达到容量上限时，新 Interaction 会被拒绝处理/ACK，直到旧记录过期，
 以保证“最多一次”优先于可用性。

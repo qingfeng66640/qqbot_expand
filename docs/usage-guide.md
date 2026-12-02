@@ -44,6 +44,19 @@ print(status)
 
 `connected` 为 `False` 就别往下走了，先修 `qqbot_adapter`。
 
+### QQ Gateway Intents
+
+只需要照着配置时，见 README 的 [Intents 快速配置](../README.md#intents-快速配置)。如果已有自定义订阅，不要用示例值覆盖：在 `qqbot_adapter` 的 `[connection].intents` 保留已有且需要的授权订阅位，用按位或（`|`）加入所需的位。下表是四种常见组合，不是允许值清单：
+
+| 要订阅的事件 | 订阅位 | `intents` 示例值 |
+|---|---|---:|
+| 私聊 + 群内 @ 机器人消息（Adapter 默认订阅） | `GROUP_AND_C2C_EVENT (1 << 25)` | `33554432` |
+| 私聊 + 群内 @ 机器人消息 + 群成员变更及入群申请 | bit 25 + `GROUP_MEMBER_EVENT (1 << 24)` | `50331648` |
+| 私聊 + 群内 @ 机器人消息 + 互动 | bit 25 + `INTERACTION (1 << 26)` | `100663296` |
+| 私聊 + 群内 @ 机器人消息 + 群成员变更及入群申请 + 互动 | bit 25 + bit 24 + bit 26 | `117440512` |
+
+配置只表示请求订阅，不会获得 QQ 平台授权，也不保证平台投递。收到 `GROUP_JOIN_REQUEST` 还要求机器人是目标群管理员。Expand 的回调注册只影响内部消费，不会修改 Adapter 的订阅。
+
 ---
 
 ## 0.1 群管理与 Adapter 交接
@@ -62,7 +75,7 @@ group_admin_allowed_group_openids = ["目标群 OpenID"]
 
 才会注册当前群审批/禁言 Tool；目标群始终从触发会话推导，LLM 不能指定其他群。策略创建、执行和白名单管理不暴露给 LLM，只能通过 `qqbot_group_admin` Service 由受信插件调用。
 
-Expand 已消费 `qqbot_adapter.group_join_request`：按 `join_request_id` 去重后通过 TaskManager 调度受信回调，默认只通知、绝不自动审批。Adapter 仍需负责识别该 Dispatch，不生成 `MessageEnvelope`、不自动审批，并以深拷贝 `raw_event` 发布稳定事件契约（至少包含 `group_openid`、`join_request_id`、`member_openid`、申请来源、验证信息和自动审批信息）。该事件仍使用 `GROUP_AND_C2C_EVENT (1<<25)`，只有机器人为群管理员时可收到。
+QQ 使用 `GROUP_MEMBER_EVENT (1 << 24)` 投递 `GROUP_JOIN_REQUEST`，且只向目标群的管理员机器人投递。Adapter 收到该 Dispatch 后发布 `qqbot_adapter.group_join_request`，不生成 `MessageEnvelope`、不自动审批。内部事件包含 `group_openid`、`join_request_id`、`member_openid`、规范化的申请来源、验证及自动审批信息，以及深拷贝的 `raw_event`。Expand 按 `join_request_id` 去重后通过 TaskManager 调度已注册的受信回调，不会自行批准或拒绝。
 
 官方已将 REST、Gateway discovery、fallback WSS 和 AccessToken 端点统一为 `api.bot.qq.com`；Expand 与 Adapter 已使用统一域名。`env` 仍表示 sandbox/production 平台环境，不再选择旧域名。
 
@@ -747,15 +760,11 @@ else:
 
 ### 启用 Interaction intent
 
-`qqbot_adapter` 默认只订阅群聊/C2C 消息。callback 按钮还需要手工配置：
+`action.type=1` 是回调按钮，点击后可通过 `INTERACTION_CREATE` 回传数据。`action.type=2` 是指令按钮，填入输入框（支持时可直接发送）；发出后走普通消息链路，不需要互动订阅。
 
-```toml
-[connection]
-intents = 100663296 # GROUP_AND_C2C_EVENT | INTERACTION
-```
+按 [Intents 快速配置](../README.md#intents-快速配置)选择「接收按钮回调」；同时要接收入群申请则选「两项都要」。已有自定义订阅时，按[高级 Intents 说明](#qq-gateway-intents)加入 `INTERACTION (1 << 26)`，不要丢掉仍需要的订阅位。
 
-本插件只在加载日志中提示，不会读取或修改 Adapter 配置。Adapter 收到事件后只发布
-`qqbot_adapter.interaction_create`，不 ACK，也不创建普通消息；Expand 是唯一 ACK 所有者。
+Expand 不会读取或修改 Adapter 的订阅。QQ 实际投递后，Adapter 只发布 `qqbot_adapter.interaction_create`，不 ACK，也不创建普通消息；启用的 Expand Handler 负责消费和 ACK，业务路由需另行注册。
 
 ### 注册路由并发送 callback 按钮
 
@@ -805,7 +814,7 @@ namespace/action 只能包含字母、数字、下划线和连字符。禁止把
 `service_api.get_service("qqbot_adapter:service:qqbot")` 调用
 `start_streaming(..., event_id=context.event_id)`，不得同时传 msg_id。
 
-只有事件顶层 `type=11/12` 需要 ACK。按钮的 `action.type=1` 与 Interaction 顶层 type 是两套
+只有互动事件体 `d.type=11/12` 需要 ACK。按钮的 `action.type` 与互动事件的 `d.type` 是两套
 不同枚举。ACK 请求前会写入插件级 TTL/容量有界去重表；网络超时也不会自动重试。外部调用方
 不应再次 ACK 已由 EventHandler 接管的 ID。未安装或关闭 Expand 时 callback 不会 ACK。
 
@@ -944,8 +953,10 @@ if not result["success"]:
 ## 11. 常见问题
 
 **Q: callback 按钮发出去了但点击没反应**
-A: 检查 Adapter `intents=100663296`、Expand 是否启用、加载日志是否提示 Interaction，以及
-`button_data` 是否匹配已注册的 `namespace:action:payload` 路由。未启用 Expand 时不会 ACK。
+A: 先确认是 `action.type=1` 回调按钮，再检查 Adapter 实际订阅是否包含 bit 26、QQ 平台是否授权并投递。收到事件后，检查 Expand 的 `interaction.enabled` 和 `button_data` 是否匹配已注册的 `namespace:action:payload` 路由。仅看到加载提示不代表已收到事件。
+
+**Q: 注册了入群申请回调，为什么没有收到事件**
+A: 检查 Adapter 实际订阅是否包含 bit 24、QQ 平台授权和机器人在目标群的管理员身份，再确认 Adapter 是否发布了 `qqbot_adapter.group_join_request`。注册回调不会增加订阅，也不会自动审批。
 
 **Q: `无法从当前会话推导 QQ 发送目标`**
 A: Tool 在非 QQ 平台会话被调用了，或触发消息缺少 openid。Tool 已限定
