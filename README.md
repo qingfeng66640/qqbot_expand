@@ -323,4 +323,4 @@ pytest plugins/qqbot_expand/tests
 
 ## 许可
 
-GPL-3.0
+本插件采用 [GNU Affero 通用公共许可证第 3 版](LICENSE)（仅第 3 版，SPDX：`AGPL-3.0-only`）。
